@@ -1,3 +1,10 @@
+<p>
+  <picture>
+    <source media="(max-width: 600px)" srcset="assets/readme/header-mobile.svg">
+    <img src="assets/readme/header.svg" alt="anofox-regression · Regression with full inference, in Rust" width="1200">
+  </picture>
+</p>
+
 # anofox-regression
 
 [![CI](https://github.com/sipemu/anofox-regression/actions/workflows/ci.yml/badge.svg)](https://github.com/sipemu/anofox-regression/actions/workflows/ci.yml)
