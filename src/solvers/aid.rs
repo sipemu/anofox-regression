@@ -952,8 +952,8 @@ mod tests {
 
         assert!(result.is_new_product());
         // First 10 should be marked as NewProduct
-        for i in 0..10 {
-            assert_eq!(result.anomalies[i], AnomalyType::NewProduct);
+        for anomaly in &result.anomalies[..10] {
+            assert_eq!(*anomaly, AnomalyType::NewProduct);
         }
     }
 
@@ -966,8 +966,8 @@ mod tests {
 
         assert!(result.is_obsolete_product());
         // Last 10 should be marked as ObsoleteProduct
-        for i in 20..30 {
-            assert_eq!(result.anomalies[i], AnomalyType::ObsoleteProduct);
+        for anomaly in &result.anomalies[20..30] {
+            assert_eq!(*anomaly, AnomalyType::ObsoleteProduct);
         }
     }
 

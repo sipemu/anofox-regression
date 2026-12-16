@@ -565,9 +565,9 @@ pub fn restricted_interaction(a: &Basis, b: &Basis) -> Result<Basis, SplineError
         return Err(SplineError::RowMismatch(n, b.columns.nrows()));
     }
     let mut pairs = Vec::new();
-    for i in 0..a.n_columns() {
-        for j in 0..b.n_columns() {
-            if a.nonlinear[i] && b.nonlinear[j] {
+    for (i, &a_nonlinear) in a.nonlinear.iter().enumerate().take(a.n_columns()) {
+        for (j, &b_nonlinear) in b.nonlinear.iter().enumerate().take(b.n_columns()) {
+            if a_nonlinear && b_nonlinear {
                 break;
             }
             pairs.push((i, j));

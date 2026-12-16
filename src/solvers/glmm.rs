@@ -2320,8 +2320,8 @@ fn pirls(
     let zeros = vec![0.0; n];
     let stats = GroupStats::new(design, z, &zeros, group_idx, n_groups, p, q, Some(&weights));
     let mut logdet_l2 = 0.0;
-    for g in 0..n_groups {
-        let a = add_identity(&mm(&tt, &mm(&stats.ztz[g], t)));
+    for ztz in stats.ztz.iter().take(n_groups) {
+        let a = add_identity(&mm(&tt, &mm(ztz, t)));
         let chol = cholesky(&a)?;
         logdet_l2 += 2.0 * (0..q).map(|i| chol[i][i].ln()).sum::<f64>();
     }

@@ -29,8 +29,8 @@ struct Reference<'a> {
 
 fn check(id: &str, f: &FittedOrdinal, r: &Reference) {
     let m = f.intercepts().nrows();
-    for j in 0..m {
-        close(&format!("{id} α{j}"), f.intercepts()[j], r.coef[j], 1e-6);
+    for (j, &coef) in r.coef.iter().enumerate().take(m) {
+        close(&format!("{id} α{j}"), f.intercepts()[j], coef, 1e-6);
     }
     for j in 0..3 {
         close(
