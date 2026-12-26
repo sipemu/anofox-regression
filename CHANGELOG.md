@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **Behaviour change** (#305): LassoLars no longer lets rounding send a just-dropped predictor straight back into the model with its old sign. This could give different coefficients at the same penalty across platforms.
+
 ## [0.12.2] - 2026-11-06
 
 ### Changed

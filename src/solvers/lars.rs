@@ -454,10 +454,13 @@ fn lars_path(
     // variable (Efron et al. 2004, §3.1; sklearn `lars_path`). The dropped
     // variable still has the maximal correlation, so picking the next entry
     // by `argmax |c|` would re-admit it straight away with its old sign.
-    let mut dropped_last = false;
+    let mut dropped_last: Option<usize> = None;
     while step < max_steps {
-        let cmax = if dropped_last {
-            active.iter().fold(0.0_f64, |acc, &j| acc.max(c[j].abs()))
+        let cmax = if let Some(j) = dropped_last {
+            // The departing variable is tied with the active set at this knot.
+            // Use its correlation so the same-sign entry step is exactly zero,
+            // even if the remaining correlations differ by a rounding error.
+            c[j].abs()
         } else {
             // Identify next candidate to enter (largest abs correlation).
             let mut best_j = usize::MAX;
@@ -582,9 +585,8 @@ fn lars_path(
         path.alphas.push(alpha);
 
         // Drop (for Lasso) — also revert that variable's β to exactly 0.
-        dropped_last = drop_index.is_some();
-        if let Some(idx) = drop_index {
-            let dropped = active.remove(idx);
+        dropped_last = drop_index.map(|idx| active.remove(idx));
+        if let Some(dropped) = dropped_last {
             sign[dropped] = 0.0;
             beta[dropped] = 0.0;
             *path.coefs.last_mut().unwrap() = beta.clone();
