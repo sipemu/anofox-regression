@@ -126,3 +126,33 @@ fn lasso_lars_matches_sklearn() {
         );
     }
 }
+
+fn check_square_no_intercept(method: LarsMethod, alpha: f64, expected: [f64; 3]) {
+    let x = Mat::from_fn(3, 3, |i, j| X_LARS_SQUARE_FLAT[i * 3 + j]);
+    let y = Col::from_fn(3, |i| Y_LARS_SQUARE[i]);
+    let fit = LarsRegressor::builder()
+        .method(method)
+        .with_intercept(false)
+        .alpha(alpha)
+        .build()
+        .fit(&x, &y)
+        .unwrap();
+    for (j, reference) in expected.iter().enumerate() {
+        let coef = fit.result().coefficients[j];
+        assert!(
+            (coef - reference).abs() < 1e-12,
+            "{method:?} coef[{j}] {coef} vs sklearn {reference}"
+        );
+    }
+}
+
+#[test]
+fn lars_square_no_intercept_matches_sklearn() {
+    check_square_no_intercept(LarsMethod::Lar, 0.0, EXPECTED_COEFS_LARS_SQUARE);
+}
+
+#[test]
+fn lasso_lars_square_no_intercept_matches_sklearn() {
+    // The solver uses n times sklearn's alpha.
+    check_square_no_intercept(LarsMethod::Lasso, 3.0 * 0.01, EXPECTED_COEFS_LASSO_SQUARE);
+}

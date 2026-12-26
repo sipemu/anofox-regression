@@ -130,8 +130,8 @@ impl Regressor for LarsRegressor {
         let xs_kept = Mat::from_fn(n, kept.len(), |i, jj| xs[(i, kept[jj])]);
 
         // 3. Path computation on the full-rank subset.
-        let max_active = self.n_nonzero_coefs.unwrap_or(p.min(n.saturating_sub(1)));
-        let max_active = max_active.min(kept.len());
+        let rank_bound = n.saturating_sub(usize::from(self.with_intercept));
+        let max_active = self.n_nonzero_coefs.unwrap_or(rank_bound).min(kept.len());
         let path = lars_path(&xs_kept, &ys, self.method, self.alpha, max_active, self.eps)?;
         let alphas = path.alphas.clone();
         // Expand the path back to all p columns (aliased columns stay 0 on
@@ -746,8 +746,8 @@ impl LarsRegressorBuilder {
         self.inner.with_intercept = include;
         self
     }
-    /// Stop when this many predictors are active (default: run to
-    /// `min(n − 1, p)`).
+    /// Stop when this many predictors are active. The default limit is
+    /// `min(n − 1, p)` with an intercept and `min(n, p)` without one.
     pub fn n_nonzero_coefs(mut self, value: usize) -> Self {
         self.inner.n_nonzero_coefs = Some(value);
         self

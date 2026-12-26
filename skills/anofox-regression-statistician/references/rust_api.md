@@ -239,6 +239,8 @@ or a non-flat prior) are rejected with `InvalidInput`.
   `glmnet(x, y, alpha, lambda, standardize = FALSE)`). Ridge `Raw` is `‖y−Xβ‖² + λ‖β‖²` and `Glmnet`
   multiplies λ by n. The intercept is never penalised. Coordinate descent allows ≥100 000 passes
   whatever `max_iterations` says, and returns `ConvergenceFailed` at its pass limit.
+- LARS and LassoLars allow up to `min(n, p)` active predictors by default without an
+  intercept and `min(n - 1, p)` with an intercept.
 - LassoLars (`LarsMethod::Lasso`) drops a variable whose coefficient crosses zero (fixed in 0.10,
   #305); it matches sklearn `lars_path(method="lasso")` to 1e-10.
 - `RidgeRegressor`/`ElasticNetRegressor` also have `.path(&x,&y,&lambdas)` and

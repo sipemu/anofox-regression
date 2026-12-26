@@ -105,7 +105,7 @@ The validation system uses a three-component structure:
 | `validation/python/generate_theil_sen_210_validation.py` | `TheilSenRegressor` without intercept and with `n_subsamples` > p + 1 (#210) (`tests/issue210_theil_sen.rs`) |
 | `validation/python/generate_ransac_validation.py` | `RANSACRegressor` with `LinearRegression` base estimator |
 | `validation/python/generate_pa_validation.py` | `PassiveAggressiveRegressor` PA-I and PA-II variants |
-| `validation/python/generate_lars_validation.py` | `Lars`, `LassoLars`, plus path truncation by `n_nonzero_coefs` |
+| `validation/python/generate_lars_validation.py` | `Lars`, `LassoLars`, path truncation by `n_nonzero_coefs`, and a square design without an intercept (#334) |
 | `validation/python/generate_bayesian_validation.py` | `BayesianRidge` and `ARDRegression` evidence-maximisation fits |
 
 The Python environment is reproducible: `validation/python/requirements.txt` pins `scikit-learn==1.9.1` and `numpy==2.5.4`, and `validation/python/README.md` documents the exact `uv` setup commands. Re-running each script regenerates the corresponding `tests/fixtures/<name>_validation.rs` file bit-for-bit on the pinned versions.
@@ -533,6 +533,7 @@ Validates `LarsRegressor` (plain LARS) and the Lasso variant against `sklearn.li
 | Test | Description |
 |------|-------------|
 | LARS full path | `n = 60`, `p = 4`, all coefficients reach OLS (= unregularised OLS) |
+| LARS and LassoLars without an intercept | `n = p = 3`, all predictors active on the last segment (#334), coefficient tolerance `1e-12` |
 | LARS truncated | `n = 80`, `p = 6`, `n_nonzero_coefs = 2` (two-step path) |
 | LassoLars | `n = 100`, `p = 8`, `alpha = 0.1` with sklearn-style `(1/2n)` parametrisation |
 
