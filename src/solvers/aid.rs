@@ -622,7 +622,7 @@ impl AidClassifier {
                     DistributionParameters {
                         mean,
                         variance,
-                        shape: (dist == DemandDistribution::Gamma).then(|| 1.0 / scale),
+                        shape: (dist == DemandDistribution::Gamma).then_some(1.0 / scale),
                         zero_prob: Some(zero_prob),
                         scale: Some(scale),
                     },

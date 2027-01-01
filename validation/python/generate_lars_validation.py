@@ -29,8 +29,8 @@ def emit_const_f64(name: str, value: float) -> None:
     print(f"const {name}: f64 = {value:.15e};")
 
 
-def emit_array_f64(name: str, values: np.ndarray) -> None:
-    body = ", ".join(f"{v:.15e}" for v in values)
+def emit_array_f64(name: str, values: np.ndarray, precision: int = 15) -> None:
+    body = ", ".join(f"{v:.{precision}e}" for v in values)
     print(f"const {name}: [f64; {len(values)}] = [{body}];")
 
 
@@ -117,11 +117,26 @@ def case_lasso_lars() -> None:
     print()
 
 
+def case_square_no_intercept() -> None:
+    # Fixed design from #334. All three variables enter before alpha = 0.01.
+    X = np.array([[1.8, 0.4, 1.0], [2.2, 1.9, -1.0], [1.0, -0.2, -0.1]])
+    y = np.array([0.4, 0.1, 1.5])
+    lar = Lars(fit_intercept=False).fit(X, y)
+    lasso = LassoLars(alpha=0.01, fit_intercept=False).fit(X, y)
+
+    print("// Test 4: Square design without an intercept (#334)")
+    emit_array_f64("X_LARS_SQUARE_FLAT", X.flatten(), precision=16)
+    emit_array_f64("Y_LARS_SQUARE", y, precision=16)
+    emit_array_f64("EXPECTED_COEFS_LARS_SQUARE", lar.coef_, precision=16)
+    emit_array_f64("EXPECTED_COEFS_LASSO_SQUARE", lasso.coef_, precision=16)
+
+
 def main() -> None:
     emit_header()
     case_lars_full_path()
     case_lars_truncated()
     case_lasso_lars()
+    case_square_no_intercept()
 
 
 if __name__ == "__main__":

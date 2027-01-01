@@ -43,7 +43,6 @@
 use crate::core::{HasModelInfo, ModelInfo};
 use crate::core::{IntervalType, PredictionResult, RegressionResult};
 use crate::solvers::traits::{FittedRegressor, RegressionError, Regressor};
-use faer::prelude::Solve;
 use faer::{Col, Mat};
 
 /// LARS variant: plain LARS (greedy forward stagewise approximation) or
@@ -125,13 +124,13 @@ impl Regressor for LarsRegressor {
         // when it does the active Gram matrix is singular. Detect
         // dependence up front with a scale-relative tolerance and alias the
         // later column (NaN coefficient), as R's `lm` does.
-        let aliased = detect_aliased_columns(&xs, ALIAS_TOL);
+        let rank_bound = n.saturating_sub(usize::from(self.with_intercept));
+        let aliased = detect_aliased_columns(&xs, rank_bound, ALIAS_TOL);
         let kept: Vec<usize> = (0..p).filter(|&j| !aliased[j]).collect();
         let xs_kept = Mat::from_fn(n, kept.len(), |i, jj| xs[(i, kept[jj])]);
 
-        // 3. Path computation on the full-rank subset.
-        let max_active = self.n_nonzero_coefs.unwrap_or(p.min(n.saturating_sub(1)));
-        let max_active = max_active.min(kept.len());
+        // 3. Path computation on the remaining columns.
+        let max_active = self.n_nonzero_coefs.unwrap_or(rank_bound).min(kept.len());
         let path = lars_path(&xs_kept, &ys, self.method, self.alpha, max_active, self.eps)?;
         let alphas = path.alphas.clone();
         // Expand the path back to all p columns (aliased columns stay 0 on
@@ -193,7 +192,7 @@ impl Regressor for LarsRegressor {
         let residuals = Col::from_fn(n, |i| y[i] - fitted_values[i]);
 
         let n_aliased = aliased.iter().filter(|&&a| a).count();
-        let n_params = p - n_aliased + if self.with_intercept { 1 } else { 0 };
+        let n_params = (p - n_aliased).min(rank_bound) + usize::from(self.with_intercept);
         let mut result = RegressionResult::empty(p, n);
         result.coefficients = coefficients;
         result.aliased = aliased;
@@ -283,12 +282,20 @@ const ALIAS_TOL: f64 = 1e-7;
 /// All-zero columns (constant columns after centering) are not aliased:
 /// their correlation is exactly 0, so they never enter the path and keep a
 /// 0 coefficient.
-fn detect_aliased_columns(x: &Mat<f64>, tol: f64) -> Vec<bool> {
+///
+/// Once the kept columns reach `rank_bound`, the largest rank `n` rows allow,
+/// every further column depends on them whatever the data. That says nothing
+/// about the column, and LARS selects among all of them, so the scan stops
+/// there (#334).
+fn detect_aliased_columns(x: &Mat<f64>, rank_bound: usize, tol: f64) -> Vec<bool> {
     let n = x.nrows();
     let p = x.ncols();
     let mut aliased = vec![false; p];
     let mut basis: Vec<Vec<f64>> = Vec::new();
     for j in 0..p {
+        if basis.len() >= rank_bound {
+            break;
+        }
         let mut r: Vec<f64> = (0..n).map(|i| x[(i, j)]).collect();
         let norm0 = r.iter().map(|v| v * v).sum::<f64>().sqrt();
         if norm0 == 0.0 || !norm0.is_finite() {
@@ -400,7 +407,7 @@ fn interpolate_lasso_path(coefs: &[Vec<f64>], alphas: &[f64], target: f64) -> Ve
         let a_lo = alphas[k + 1];
         if a_lo <= target && target <= a_hi {
             let denom = a_hi - a_lo;
-            if denom.abs() < f64::EPSILON {
+            if denom <= 0.0 {
                 return coefs[k + 1].clone();
             }
             let t = (a_hi - target) / denom;
@@ -414,6 +421,208 @@ fn interpolate_lasso_path(coefs: &[Vec<f64>], alphas: &[f64], target: f64) -> Ve
     coefs[n - 1].clone()
 }
 
+/// Signed residual correlations `c_j` within this relative distance of the
+/// current maximum `C` are tied with it (plus a rounding allowance relative
+/// to `‖x_j‖·‖y‖`, which dominates once `C` is small).
+const TIE_TOL: f64 = 1e-12;
+
+/// Direction of the coefficients of the active predictors along which all
+/// their signed correlations `s_j x_jᵀr` fall at unit rate: the solution `d`
+/// of `X_Aᵀ X_A d = s_A`, from a QR decomposition of `X_A`. `None` when the
+/// last active column depends linearly on the others (residual norm at most
+/// `ALIAS_TOL` times its own, as for aliasing).
+fn equiangular_direction(
+    x: &Mat<f64>,
+    active: &[usize],
+    sign: &[f64],
+    norm: &[f64],
+) -> Option<Vec<f64>> {
+    let k = active.len();
+    if k > x.nrows() {
+        return None;
+    }
+    if k == 0 {
+        return Some(Vec::new());
+    }
+    let xa = Mat::from_fn(x.nrows(), k, |i, jj| x[(i, active[jj])]);
+    let qr = xa.qr();
+    let r = qr.thin_R();
+    if r[(k - 1, k - 1)].abs() <= ALIAS_TOL * norm[active[k - 1]] {
+        return None;
+    }
+    // Rᵀ z = s, then R d = z.
+    let mut d: Vec<f64> = active.iter().map(|&j| sign[j]).collect();
+    for i in 0..k {
+        for l in 0..i {
+            d[i] -= r[(l, i)] * d[l];
+        }
+        d[i] /= r[(i, i)];
+    }
+    for i in (0..k).rev() {
+        for l in i + 1..k {
+            d[i] -= r[(i, l)] * d[l];
+        }
+        d[i] /= r[(i, i)];
+    }
+    d.iter().all(|v| v.is_finite()).then_some(d)
+}
+
+/// `x[:, cols] · d`.
+fn mat_vec(x: &Mat<f64>, cols: &[usize], d: &[f64]) -> Vec<f64> {
+    (0..x.nrows())
+        .map(|i| cols.iter().zip(d).map(|(&j, v)| x[(i, j)] * v).sum())
+        .collect()
+}
+
+/// `x_jᵀ v`.
+fn col_dot(x: &Mat<f64>, j: usize, v: &[f64]) -> f64 {
+    v.iter().enumerate().map(|(i, vi)| x[(i, j)] * vi).sum()
+}
+
+/// The LARS state at a knot.
+struct Knot<'a> {
+    x: &'a Mat<f64>,
+    norm: &'a [f64],
+    beta: &'a [f64],
+    /// Signs of the residual correlations of the active and tied predictors.
+    sign: &'a [f64],
+    method: LarsMethod,
+    max_active: usize,
+}
+
+impl Knot<'_> {
+    /// Admit the `tied` predictors to the active set and return the direction
+    /// of the next segment, or `Ok(None)` if `max_active` leaves no room for one
+    /// that has to enter (the segment then has length zero).
+    ///
+    /// The Lasso direction minimises `½‖X d‖² − sᵀd` over the predictors with
+    /// maximal correlation, subject to `s_j d_j ≥ 0` where `β_j = 0`. This is
+    /// non-negative least squares on the tied predictors and is solved as in
+    /// Lawson & Hanson (1974). With one entering predictor it is the textbook
+    /// LARS step, with one just-dropped predictor that predictor stays out,
+    /// and it stays correct when several predictors enter or leave at once.
+    /// Plain LARS has no sign constraint: every tied predictor enters.
+    fn direction(
+        &self,
+        active: &mut Vec<usize>,
+        tied: &[usize],
+    ) -> Result<Option<Vec<f64>>, RegressionError> {
+        let mut waiting: Vec<usize> = tied.to_vec();
+        let mut d = equiangular_direction(self.x, active, self.sign, self.norm)
+            .ok_or(RegressionError::SingularMatrix)?;
+        while let Some(j) = self.next_entry(active, &d, &mut waiting) {
+            active.push(j);
+            let Some(next) = equiangular_direction(self.x, active, self.sign, self.norm) else {
+                // Dependent on the active predictors: adds nothing.
+                active.pop();
+                continue;
+            };
+            if self.method == LarsMethod::Lasso && next[active.len() - 1] * self.sign[j] <= 0.0 {
+                // Violation at rounding level only.
+                active.pop();
+                continue;
+            }
+            if active.len() > self.max_active {
+                active.pop();
+                return Ok(None);
+            }
+            d.push(0.0);
+            d = match self.method {
+                LarsMethod::Lar => next,
+                LarsMethod::Lasso => self.restore_signs(active, d, next, &mut waiting)?,
+            };
+        }
+        Ok(Some(d))
+    }
+
+    /// Remove from `waiting` and return the next predictor to enter: for the
+    /// Lasso the one whose correlation would fall behind most, for plain LARS
+    /// the first. Ties go to the lower column index.
+    fn next_entry(&self, active: &[usize], d: &[f64], waiting: &mut Vec<usize>) -> Option<usize> {
+        let mut best: Option<(usize, f64)> = None;
+        if self.method == LarsMethod::Lar {
+            best = (!waiting.is_empty()).then_some((0, 1.0));
+        } else {
+            let u = mat_vec(self.x, active, d);
+            for (pos, &j) in waiting.iter().enumerate() {
+                let lag = 1.0 - self.sign[j] * col_dot(self.x, j, &u);
+                if lag > best.map_or(TIE_TOL, |(_, b)| b + TIE_TOL) {
+                    best = Some((pos, lag));
+                }
+            }
+        }
+        best.map(|(pos, _)| waiting.remove(pos))
+    }
+
+    /// Lawson–Hanson inner loop: move from the feasible `d` towards `next`,
+    /// taking out predictors at `β_j = 0` whose direction would get the wrong
+    /// sign, until the unconstrained direction is feasible.
+    fn restore_signs(
+        &self,
+        active: &mut Vec<usize>,
+        mut d: Vec<f64>,
+        mut next: Vec<f64>,
+        waiting: &mut Vec<usize>,
+    ) -> Result<Vec<f64>, RegressionError> {
+        loop {
+            let blocked = |k: usize| {
+                let j = active[k];
+                self.beta[j] == 0.0 && self.sign[j] * next[k] <= 0.0
+            };
+            let first = (0..active.len())
+                .filter(|&k| blocked(k))
+                .map(|k| (k, d[k] / (d[k] - next[k])))
+                .map(|(k, t)| (k, if t.is_finite() { t } else { 0.0 }))
+                .min_by(|a, b| a.1.total_cmp(&b.1));
+            let Some((out, t)) = first else {
+                return Ok(next);
+            };
+            for k in 0..d.len() {
+                d[k] += t * (next[k] - d[k]);
+            }
+            d.remove(out);
+            waiting.push(active.remove(out));
+            waiting.sort_unstable();
+            next = equiangular_direction(self.x, active, self.sign, self.norm)
+                .ok_or(RegressionError::SingularMatrix)?;
+        }
+    }
+}
+
+/// Distance (as a decrease of the maximal correlation `cmax`) to the next
+/// predictor reaching it, and that predictor. `a[j] = x_jᵀ X d`; a predictor
+/// in `tied` stayed out at this knot, so only its opposite sign can enter.
+fn next_event(
+    c: &[f64],
+    a: &[f64],
+    sign: &[f64],
+    cmax: f64,
+    active: &[usize],
+    tied: &[usize],
+) -> (f64, Option<usize>) {
+    // At the latest the correlations reach zero: least squares on the
+    // active set.
+    let mut step = cmax;
+    let mut entering = None;
+    for j in (0..c.len()).filter(|j| !active.contains(j)) {
+        for s in [1.0, -1.0] {
+            if s == sign[j] && tied.contains(&j) {
+                continue;
+            }
+            let closing = 1.0 - s * a[j];
+            // Correlations closing in more slowly than this stay tied.
+            if closing > TIE_TOL {
+                let v = ((cmax - s * c[j]) / closing).max(0.0);
+                if v < step {
+                    step = v;
+                    entering = Some(j);
+                }
+            }
+        }
+    }
+    (step, entering)
+}
+
 fn lars_path(
     x: &Mat<f64>,
     y: &Col<f64>,
@@ -424,177 +633,120 @@ fn lars_path(
 ) -> Result<LarsPath, RegressionError> {
     let n = x.nrows();
     let p = x.ncols();
-
-    // c_j = X_j' (y - μ) — start with μ=0 so c_j = X_j' y.
-    let mut c: Vec<f64> = (0..p)
-        .map(|j| {
-            let mut s = 0.0;
-            for i in 0..n {
-                s += x[(i, j)] * y[i];
-            }
-            s
-        })
+    let norm_of = |v: &mut dyn Iterator<Item = f64>| v.map(|e| e * e).sum::<f64>().sqrt();
+    let norm: Vec<f64> = (0..p)
+        .map(|j| norm_of(&mut (0..n).map(|i| x[(i, j)])))
         .collect();
-    let mut mu = Col::<f64>::zeros(n);
-    let mut beta = vec![0.0_f64; p];
-    let mut active: Vec<usize> = Vec::with_capacity(p);
-    let mut sign: Vec<f64> = vec![0.0_f64; p];
+    let y_norm = norm_of(&mut y.iter().copied());
+    let max_abs = |c: &[f64]| c.iter().fold(0.0_f64, |acc, &v| acc.max(v.abs()));
 
+    // c_j = x_jᵀ(y − Xβ), starting at β = 0.
+    let mut resid: Vec<f64> = y.iter().copied().collect();
+    let mut c: Vec<f64> = (0..p).map(|j| col_dot(x, j, &resid)).collect();
+    let mut beta = vec![0.0_f64; p];
+    let mut sign = vec![0.0_f64; p];
+    let mut active: Vec<usize> = Vec::new();
+
+    let alpha0 = max_abs(&c);
     let mut path = LarsPath {
         coefs: vec![beta.clone()],
-        alphas: vec![c.iter().fold(0.0_f64, |acc, &v| acc.max(v.abs()))],
+        alphas: vec![alpha0],
         active: Vec::new(),
     };
 
-    let alpha0 = path.alphas[0];
-    let max_steps = (max_active * 4).max(2 * p);
-    let mut step = 0;
-    // Set by a Lasso drop step: the next step moves along the new
-    // equiangular direction of the reduced active set without adding a
-    // variable (Efron et al. 2004, §3.1; sklearn `lars_path`). The dropped
-    // variable still has the maximal correlation, so picking the next entry
-    // by `argmax |c|` would re-admit it straight away with its old sign.
-    let mut dropped_last = false;
-    while step < max_steps {
-        let cmax = if dropped_last {
-            active.iter().fold(0.0_f64, |acc, &j| acc.max(c[j].abs()))
-        } else {
-            // Identify next candidate to enter (largest abs correlation).
-            let mut best_j = usize::MAX;
-            let mut best_c = 0.0_f64;
-            for j in 0..p {
-                if active.contains(&j) {
-                    continue;
-                }
-                let aj = c[j].abs();
-                if aj > best_c {
-                    best_c = aj;
-                    best_j = j;
-                }
-            }
-            // Scale-relative stop: correlations at rounding level relative
-            // to the initial max correlation are treated as zero.
-            if best_j == usize::MAX || best_c <= eps * alpha0 {
-                break;
-            }
-            // Add it (sign matches sign of correlation).
-            active.push(best_j);
-            sign[best_j] = c[best_j].signum();
-            best_c
+    // The Lasso path can have many more knots than predictors; the limit only
+    // guards against an endless loop.
+    let max_steps = 1000 + 100 * p;
+    let mut cmax = alpha0;
+    // Predictors known to be at the maximal correlation: the one whose entry
+    // ended the last segment and those dropped there.
+    let mut at_knot: Vec<usize> = Vec::new();
+    // Rounding level of the correlations; at or below it they are zero.
+    let rounding = 16.0 * f64::EPSILON * max_abs(&norm) * y_norm;
+    while cmax > rounding.max(eps * alpha0) {
+        if path.alphas.len() > max_steps {
+            return Err(RegressionError::ConvergenceFailed {
+                iterations: max_steps,
+            });
+        }
+        let tied: Vec<usize> = (0..p)
+            .filter(|j| !active.contains(j))
+            .filter(|&j| {
+                let slack = TIE_TOL * cmax + rounding;
+                at_knot.contains(&j) || c[j].abs() >= cmax - slack && c[j] != 0.0
+            })
+            .collect();
+        for &j in &tied {
+            sign[j] = c[j].signum();
+        }
+        let knot = Knot {
+            x,
+            norm: &norm,
+            beta: &beta,
+            sign: &sign,
+            method,
+            max_active,
         };
-        if cmax <= eps * alpha0 {
+        let Some(d) = knot.direction(&mut active, &tied)? else {
+            break;
+        };
+        if active.is_empty() {
             break;
         }
 
-        // Build X_A (with signed columns) and solve for w_A.
-        let k = active.len();
-        let xa = Mat::from_fn(n, k, |i, jj| sign[active[jj]] * x[(i, active[jj])]);
-        let g = xa.transpose() * &xa;
+        let u = mat_vec(x, &active, &d);
+        let a: Vec<f64> = (0..p).map(|j| col_dot(x, j, &u)).collect();
+        let (mut step, entering) = next_event(&c, &a, &sign, cmax, &active, &tied);
+        at_knot = entering.into_iter().collect();
 
-        // Solve G_A * inv_g_1 = 1_A.
-        let ones = Col::from_fn(k, |_| 1.0);
-        let g_lu = g.partial_piv_lu();
-        let inv_g_1 = g_lu.solve(&ones);
-        let s_inv_g_1: f64 = (0..k).map(|i| inv_g_1[i]).sum();
-        if !s_inv_g_1.is_finite() || s_inv_g_1 <= 0.0 {
-            return Err(RegressionError::SingularMatrix);
-        }
-        let a_a = 1.0 / s_inv_g_1.sqrt();
-        let w_a: Vec<f64> = (0..k).map(|i| a_a * inv_g_1[i]).collect();
-        let u_a = &xa * Col::from_fn(k, |i| w_a[i]);
-
-        // a = X' u_A
-        let mut a = vec![0.0_f64; p];
-        for j in 0..p {
-            let mut s = 0.0;
-            for i in 0..n {
-                s += x[(i, j)] * u_a[i];
-            }
-            a[j] = s;
-        }
-
-        // γ from incoming-variable conditions.
-        let mut gamma = if active.len() < p {
-            let mut g_min = f64::INFINITY;
-            for j in 0..p {
-                if active.contains(&j) {
-                    continue;
-                }
-                let denom_plus = a_a - a[j];
-                if denom_plus.abs() > eps {
-                    let v = (cmax - c[j]) / denom_plus;
-                    if v > eps && v < g_min {
-                        g_min = v;
-                    }
-                }
-                let denom_minus = a_a + a[j];
-                if denom_minus.abs() > eps {
-                    let v = (cmax + c[j]) / denom_minus;
-                    if v > eps && v < g_min {
-                        g_min = v;
-                    }
-                }
-            }
-            // Never step past the point where the active correlations
-            // reach zero (the OLS fit on the active set).
-            g_min.min(cmax / a_a)
-        } else {
-            // All variables active → step until correlation reaches 0,
-            // i.e. project residual onto u_A's coefficient.
-            cmax / a_a
-        };
-
-        if !gamma.is_finite() {
-            // All denominators degenerate.
-            break;
-        }
-
-        // For LassoLars also check the drop condition: any active β
-        // crossing zero.
-        let mut drop_index: Option<usize> = None;
+        // Lasso: stop where the first active coefficient crosses zero.
+        let mut dropped: Vec<usize> = Vec::new();
         if method == LarsMethod::Lasso {
-            for (idx, &j) in active.iter().enumerate() {
-                let dir = sign[j] * w_a[idx];
-                if dir.abs() > eps {
-                    let gj = -beta[j] / dir;
-                    if gj > eps && gj < gamma {
-                        gamma = gj;
-                        drop_index = Some(idx);
-                    }
-                }
+            let crossing = |k: usize| {
+                let j = active[k];
+                (beta[j] * d[k] < 0.0).then(|| -beta[j] / d[k])
+            };
+            let first = (0..active.len())
+                .filter_map(crossing)
+                .fold(f64::INFINITY, f64::min);
+            if first < step {
+                step = first;
+                at_knot.clear();
             }
+            dropped = (0..active.len())
+                .filter(|&k| crossing(k).is_some_and(|v| v <= step * (1.0 + TIE_TOL)))
+                .map(|k| active[k])
+                .collect();
         }
 
-        // Update.
-        for (idx, &j) in active.iter().enumerate() {
-            beta[j] += gamma * sign[j] * w_a[idx];
+        for (&j, v) in active.iter().zip(&d) {
+            beta[j] += step * v;
         }
-        for i in 0..n {
-            mu[i] += gamma * u_a[i];
+        for &j in &dropped {
+            beta[j] = 0.0;
         }
+        active.retain(|j| !dropped.contains(j));
+        at_knot.extend(&dropped);
+
+        // Recomputed rather than updated, so rounding does not accumulate.
+        let fit = mat_vec(
+            x,
+            &active,
+            &active.iter().map(|&j| beta[j]).collect::<Vec<_>>(),
+        );
+        resid = y.iter().zip(&fit).map(|(yi, f)| yi - f).collect();
         for j in 0..p {
-            c[j] -= gamma * a[j];
+            c[j] = col_dot(x, j, &resid);
         }
-
-        // Record path step.
-        let alpha = c.iter().fold(0.0_f64, |acc, &v| acc.max(v.abs()));
+        let reached_zero = step >= cmax;
+        cmax -= step;
         path.coefs.push(beta.clone());
-        path.alphas.push(alpha);
+        path.alphas.push(max_abs(&c));
 
-        // Drop (for Lasso) — also revert that variable's β to exactly 0.
-        dropped_last = drop_index.is_some();
-        if let Some(idx) = drop_index {
-            let dropped = active.remove(idx);
-            sign[dropped] = 0.0;
-            beta[dropped] = 0.0;
-            *path.coefs.last_mut().unwrap() = beta.clone();
-        }
-
-        step += 1;
-        if active.len() >= max_active && drop_index.is_none() {
-            break;
-        }
-        if method == LarsMethod::Lasso && target_alpha > 0.0 && alpha <= target_alpha {
+        if reached_zero
+            || (active.len() >= max_active && dropped.is_empty())
+            || (method == LarsMethod::Lasso && target_alpha > 0.0 && cmax <= target_alpha)
+        {
             break;
         }
     }
@@ -746,8 +898,8 @@ impl LarsRegressorBuilder {
         self.inner.with_intercept = include;
         self
     }
-    /// Stop when this many predictors are active (default: run to
-    /// `min(n − 1, p)`).
+    /// Stop when this many predictors are active. The default limit is
+    /// `min(n − 1, p)` with an intercept and `min(n, p)` without one.
     pub fn n_nonzero_coefs(mut self, value: usize) -> Self {
         self.inner.n_nonzero_coefs = Some(value);
         self

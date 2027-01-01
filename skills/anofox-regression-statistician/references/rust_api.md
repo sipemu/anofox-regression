@@ -231,7 +231,7 @@ or a non-flat prior) are rejected with `InvalidInput`.
 | `WlsRegressor::builder()` | `weights(Col)` (required), `solve_method, alias_tolerance, na_action` | `FittedWls`: `weights()`, `vcov()`, `hc_vcov(&x, HcType)` (0.12, weighted `vcovHC`), `cluster_vcov(..)`, `variance_factor()`, `leverage_new()`; zero-weight rows do not count in the df (#195) |
 | `RidgeRegressor::builder()` | `lambda(f64)`, `lambda_scaling(LambdaScaling::{Raw, Glmnet})`, `solve_method`, `conditioning_aware(lambda_small, cond_threshold)` | `FittedRidge`: `lambda()` (the λ used), `vcov()`, `variance_factor()`, `leverage_new()`, `loo(&x,&y)`; inference and intervals are computed |
 | `ElasticNetRegressor::builder()` | `lambda, alpha` (1 = lasso), `lambda_scaling, max_iterations, tolerance` (glmnet's thresh) | `FittedElasticNet`: `lambda(), alpha(), n_nonzero()`; **no SEs** |
-| `LarsRegressor::builder()` (`solvers`) | `method(LarsMethod::{Lar, Lasso})`, `with_intercept`, `n_nonzero_coefs(usize)`, `alpha` (sklearn 1/(2n) scale), `standardize` | `FittedLars`: `alphas() -> ColRef`, `coefs_path()`, `active()` (sklearn's active_), `method()`, `path() -> RegPath`; no SEs |
+| `LarsRegressor::builder()` (`solvers`) | `method(LarsMethod::{Lar, Lasso})`, `with_intercept`, `n_nonzero_coefs(usize)`, `alpha` (n times sklearn's alpha), `standardize` | `FittedLars`: `alphas() -> ColRef`, `coefs_path()`, `active()` (sklearn's active_), `method()`, `path() -> RegPath`; no SEs |
 
 - **Elastic net is now coordinate descent** (#187; before 0.8 it was a soft-thresholded ridge fit and
   wrong). `Raw` minimises `‖y−Xβ‖² + λ(α‖β‖₁ + (1−α)‖β‖²)`, which for the lasso is glmnet with
@@ -239,6 +239,9 @@ or a non-flat prior) are rejected with `InvalidInput`.
   `glmnet(x, y, alpha, lambda, standardize = FALSE)`). Ridge `Raw` is `‖y−Xβ‖² + λ‖β‖²` and `Glmnet`
   multiplies λ by n. The intercept is never penalised. Coordinate descent allows ≥100 000 passes
   whatever `max_iterations` says, and returns `ConvergenceFailed` at its pass limit.
+- LARS and LassoLars allow up to `min(n, p)` active predictors by default without an
+  intercept and `min(n - 1, p)` with an intercept. With `p >= n` all columns are candidates
+  (since #334) and unselected ones have coefficient 0, not `NaN`.
 - LassoLars (`LarsMethod::Lasso`) drops a variable whose coefficient crosses zero (fixed in 0.10,
   #305); it matches sklearn `lars_path(method="lasso")` to 1e-10.
 - `RidgeRegressor`/`ElasticNetRegressor` also have `.path(&x,&y,&lambdas)` and

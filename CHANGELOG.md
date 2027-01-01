@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **Behaviour change** (#334): without an intercept, the default LARS and LassoLars paths can now use all `n` predictors of a full-rank `n × n` design. Previously they stopped at `n − 1`.
+- **Behaviour change** (#334): LARS and LassoLars on designs with at least as many predictors as rows (after centring). Every column after the first `n` (or `n − 1` with an intercept) independent ones was aliased and reported as `NaN`, so the path ignored it and LassoLars was not at the Lasso optimum. All columns are now candidates, and those that are not selected have coefficient 0. `rank` and `n_parameters` are at most `n`. Exactly collinear columns found before that point are still aliased (#62).
+- **LassoLars where several predictors enter or leave at the same knot.** A predictor tied with the one entering was skipped, which gave a non-optimal solution. Each segment's direction now solves the Lasso optimality conditions among all tied predictors.
+- `LarsRegressor::n_nonzero_coefs(0)` gives no active predictor (it gave one).
+- **Behaviour change** (#305): LassoLars no longer lets rounding send a just-dropped predictor straight back into the model with its old sign. This could give different coefficients at the same penalty across platforms.
+
 ## [0.12.2] - 2026-11-06
 
 ### Changed
