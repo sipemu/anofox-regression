@@ -1,6 +1,6 @@
 # anofox-regression (Rust) — compact API reference
 
-Crate `anofox-regression` **0.12.3** (MIT, MSRV 1.87). Every name here was checked against the 0.12.2
+Crate `anofox-regression` **0.12.3** (MIT, MSRV 1.87). Every name here was checked against the 0.12.3
 source. The snippets were built and run on 0.12.0 with faer 0.23.
 
 ## Contents
