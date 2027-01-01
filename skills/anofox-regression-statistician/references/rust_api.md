@@ -1,6 +1,6 @@
 # anofox-regression (Rust) — compact API reference
 
-Crate `anofox-regression` **0.12.2** (MIT, MSRV 1.87). Every name here was checked against the 0.12.2
+Crate `anofox-regression` **0.12.3** (MIT, MSRV 1.87). Every name here was checked against the 0.12.2
 source. The snippets were built and run on 0.12.0 with faer 0.23.
 
 ## Contents
@@ -43,7 +43,7 @@ source. The snippets were built and run on 0.12.0 with faer 0.23.
 
 ```toml
 [dependencies]
-anofox-regression = "0.12"         # 0.12.2 at time of writing
+anofox-regression = "0.12"         # 0.12.3 at time of writing
 faer = "0.23"                      # MUST match the crate's faer (also re-exported as anofox_regression::faer)
 ```
 - Optional features (all off by default): `parallel` (rayon; adds `validation::predab_resample_par`

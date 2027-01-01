@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.12.3] - 2027-01-01
+
 ### Fixed
 
 - **Behaviour change** (#334): without an intercept, the default LARS and LassoLars paths can now use all `n` predictors of a full-rank `n × n` design. Previously they stopped at `n − 1`.
