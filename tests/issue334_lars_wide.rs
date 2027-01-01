@@ -174,3 +174,59 @@ fn plain_lars_square_matches_r_lars() {
         assert!((b - e).abs() < 1e-12, "{b} vs {e}");
     }
 }
+
+/// Three predictors tie at the first knot, and the first one admitted has to
+/// leave again: with `x1` in, `x2`'s entry would move `x1` against the sign of
+/// its correlation. Solution: `b = (0, 1 − alpha, 1 − alpha)` for
+/// `alpha >= 1/2`.
+#[test]
+fn tied_predictor_with_the_wrong_sign_stays_out() {
+    let rows = [[2.0, 1.0, 0.0], [1.0, 0.0, 1.0], [2.0, 0.0, 0.0]];
+    let x = Mat::from_fn(3, 3, |i, j| rows[i][j]);
+    let y = Col::from_fn(3, |i| [1.0, 1.0, -1.0][i]);
+    let f = fit(&x, &y, LarsMethod::Lasso, false, 0.75);
+    for (b, e) in f.result().coefficients.iter().zip([0.0, 0.25, 0.25]) {
+        assert!((b - e).abs() < 1e-14, "{b} vs {e}");
+    }
+    assert!(kkt_violation(&x, &y, &f, false, 0.75) < 1e-14);
+}
+
+/// Plain LARS admits one of several dependent tied predictors.
+#[test]
+fn plain_lars_skips_dependent_ties() {
+    // Rank 1 with one row: the second column cannot enter.
+    let x = Mat::from_fn(1, 2, |_, _| 1.0);
+    let y = Col::from_fn(1, |_| 3.0);
+    let f = fit(&x, &y, LarsMethod::Lar, false, 0.0);
+    assert_eq!(f.active(), &[0]);
+    assert_eq!(f.result().coefficients[0], 3.0);
+    assert_eq!(f.result().coefficients[1], 0.0);
+
+    // The third column repeats the first, after the rank is used up.
+    let rows = [[1.0, 0.0, 1.0], [0.0, 1.0, 0.0]];
+    let x = Mat::from_fn(2, 3, |i, j| rows[i][j]);
+    let y = Col::from_fn(2, |i| [3.0, 1.0][i]);
+    let f = fit(&x, &y, LarsMethod::Lar, false, 0.0);
+    assert_eq!(f.active(), &[0, 1]);
+    for (b, e) in f.result().coefficients.iter().zip([3.0, 1.0, 0.0]) {
+        assert!((b - e).abs() < 1e-14, "{b} vs {e}");
+    }
+}
+
+/// `n_nonzero_coefs` at a tie: the segment of the first predictor has length
+/// zero because the second one has to enter at the same knot.
+#[test]
+fn active_limit_at_a_tie() {
+    let x = Mat::from_fn(2, 2, |i, j| f64::from(u8::from(i == j)));
+    let y = Col::from_fn(2, |_| 1.0);
+    for (limit, active) in [(0, vec![]), (1, vec![0])] {
+        let f = LarsRegressor::builder()
+            .with_intercept(false)
+            .n_nonzero_coefs(limit)
+            .build()
+            .fit(&x, &y)
+            .unwrap();
+        assert_eq!(f.active(), active);
+        assert!(f.result().coefficients.iter().all(|b| *b == 0.0));
+    }
+}
