@@ -817,6 +817,7 @@ Every reference generator below feeds at least one Rust integration test, and ev
 | `r_validation_isotonic.rs` | `tests/r_scripts/generate_isotonic_validation.R` | stats |
 | `r_validation_lars.rs` | `validation/python/generate_lars_validation.py` | sklearn |
 | `r_validation_lars_path.rs` | `tests/r_scripts/generate_lars_path_validation.R` | lars |
+| `issue334_lars_wide.rs` | optimality (KKT) conditions; knots of `lars::lars` in the test | lars |
 | `r_validation_likelihood.rs` | `tests/r_scripts/generate_likelihood_validation.R` | statmod |
 | `r_validation_lm_dynamic.rs` | `tests/r_scripts/generate_lm_dynamic_validation.R` | greybox |
 | `r_validation_logistic.rs` | `tests/r_scripts/generate_logistic_validation.R` | stats |
