@@ -138,3 +138,31 @@ fn plain_lar_active_set_in_entry_order() {
         1e-10,
     );
 }
+
+#[test]
+fn lasso_after_drop_satisfies_optimality_at_different_scales() {
+    let (x, y) = drop_data();
+    // All four coefficients are nonzero at this point on the reference path.
+    // Scaling y and alpha together must preserve the sign of each correlation.
+    for scale in [0.25, 1.0, 3.0, 10.0] {
+        let alpha = scale * 0.01 * y.nrows() as f64;
+        let scaled = Col::from_fn(y.nrows(), |i| scale * y[i]);
+        let fit = LarsRegressor::builder()
+            .method(LarsMethod::Lasso)
+            .alpha(alpha)
+            .build()
+            .fit(&x, &scaled)
+            .unwrap();
+        let result = fit.result();
+        for j in 0..x.ncols() {
+            let corr: f64 = (0..x.nrows())
+                .map(|i| x[(i, j)] * result.residuals[i])
+                .sum();
+            let expected = alpha * result.coefficients[j].signum();
+            assert!(
+                (corr - expected).abs() < 1e-10 * alpha,
+                "scale {scale}, column {j}: {corr} vs {expected}"
+            );
+        }
+    }
+}
